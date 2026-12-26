@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
+from pathlib import Path
 from typing import Any, Final
 
 #: ``GetExitCodeProcess`` reports this exit code while the process runs.
@@ -77,6 +79,14 @@ def _pid_alive_posix(pid: int) -> bool:
         return True
     except OSError:
         return False
+    if sys.platform == "linux":
+        # A different parent may leave the daemon unreaped indefinitely.
+        # The command name in /proc/<pid>/stat can itself contain ")".
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_bytes()
+        except OSError:
+            return True  # Keep the signal result when procfs is unavailable.
+        return not stat.rpartition(b")")[2].startswith(b" Z ")
     return True
 
 

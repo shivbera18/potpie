@@ -62,6 +62,20 @@ def test_an_exited_unreaped_child_is_not_alive() -> None:
         child.wait(timeout=10)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux procfs")
+def test_zombie_owned_by_another_parent_is_not_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def cannot_reap(pid: int, options: int) -> None:
+        raise ChildProcessError
+
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "waitpid", cannot_reap)
+            assert pid_alive(child.pid) is False
+
+
 def test_non_positive_pids_are_never_alive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         process_liveness.os,
