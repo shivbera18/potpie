@@ -64,15 +64,28 @@ impl CodeScope {
 
     /// Where `claim` holds, from its ends and its `code_scope`.
     pub fn of(claim: &ClaimRow) -> Self {
+        Self::from_claim_parts(
+            &claim.pot_id,
+            [&claim.subject_key, &claim.object_key],
+            claim.environment.as_deref(),
+            claim.properties.get("code_scope"),
+        )
+    }
+
+    /// Reconstructs the scope from fields also available in read results.
+    pub fn from_claim_parts(
+        pot_id: &str,
+        ends: [&str; 2],
+        environment: Option<&str>,
+        code_scope: Option<&serde_json::Value>,
+    ) -> Self {
         let mut found = Self::default();
-        let known = found.add_place(&claim.subject_key, &claim.pot_id)
-            | found.add_place(&claim.object_key, &claim.pot_id);
+        let known = found.add_place(ends[0], pot_id) | found.add_place(ends[1], pot_id);
         found.elsewhere = !known;
-        if let Some(environment) = &claim.environment {
+        if let Some(environment) = environment {
             found.add("environment", environment);
         }
-        let explicit = claim.properties.get("code_scope");
-        for (kind, value) in explicit
+        for (kind, value) in code_scope
             .and_then(|one| one.as_object())
             .into_iter()
             .flatten()
@@ -94,6 +107,34 @@ impl CodeScope {
             }
         }
         found
+    }
+
+    pub fn names_repository(&self, repository: &RepositoryIdentity) -> bool {
+        self.repositories.iter().any(|one| one.agrees(repository))
+    }
+
+    /// Whether a changed Git path is covered by an explicit path scope.
+    pub fn covers_file(&self, path: &str) -> bool {
+        let file = path.to_lowercase();
+        self.paths.iter().filter(|one| !one.is_empty()).any(|one| {
+            file.strip_prefix(one)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    }
+
+    pub fn is_repository_wide(&self) -> bool {
+        !self.repositories.is_empty()
+            && [
+                &self.services,
+                &self.projects,
+                &self.paths,
+                &self.languages,
+                &self.frameworks,
+                &self.audiences,
+                &self.environments,
+            ]
+            .iter()
+            .all(|scope| scope.is_empty())
     }
 
     /// Adds the place that an entity key names. Returns whether it names one,

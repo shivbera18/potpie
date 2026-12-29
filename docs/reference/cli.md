@@ -30,6 +30,7 @@ For exit codes, see [Exit codes](#exit-codes).
 | --- | --- |
 | `potpie resolve "<task>"` | Get bounded context for a task. Options: `--intent`, `--include`, `--mode fast\|balanced\|deep\|verify` (default `fast`), `--limit` (default `12`). |
 | `potpie search "<query>"` | Look up a known phrase or entity. Options: `--include`, `--intent`, `--scope key:value`, `--limit` (default `12`), `--profile`, `--profile-plan N`. See [Profile a search](#profile-a-search). |
+| `potpie review --base <git-ref>` | Find recorded decisions and past bugs for a branch. Option: `--limit` (default `12`). |
 | `potpie record --type <type> --summary "<text>"` | Write a record. Options: `--detail key=value` (repeatable), `--scope key:value`. |
 | `potpie status` | Show host, pot, backend, and skill readiness. Options: `--intent` (default `feature`), `--harness` (default `claude`). |
 | `potpie timeline recent` | List recent project events. Options: `--window`, `--since`, `--until`, `--service`, `--query`, `--query-threshold`, `--limit`, `--format`, `--detail`, `--relations`. |
@@ -43,6 +44,26 @@ Document scope requires `--include resources` alone because the summary reader d
 ### Profile a search
 
 `--profile` adds a trace of the search to the answer, and `--profile-plan N` adds the plan of one of its statements. A managed host can support them. The local daemon does not trace its searches, and answers with `profile_unavailable` and exit code `2`.
+
+### Read context for a Git diff
+
+Run `potpie review --base main` inside the checkout. It compares the merge base
+with `HEAD`, so staged, unstaged, and untracked changes stay out of the brief.
+The command uses the checkout's repository and the selected pot. It reads up
+to 64 changed files, including the old paths of renamed or deleted files.
+
+The brief shows facts recorded against that repository. File matches show
+the changed paths they apply to. Repository-wide facts are labeled separately,
+and each result shows the source references available in the graph.
+
+```text
+Changed files
+  M  payments/webhook.py
+[Past bug] Retried webhook delivery charged the customer twice (payments/webhook.py)
+  https://github.com/example/shop/pull/42
+```
+
+Use `potpie --json review --base main` to consume the brief in an agent or script.
 
 ## Setup and diagnostics
 

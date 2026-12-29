@@ -319,7 +319,7 @@ pub async fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
 
 /// What git says about the repository at `folder`, or nothing if it fails or
 /// takes too long.
-async fn git_bytes(folder: &Path, arguments: &[&str]) -> Option<Vec<u8>> {
+pub(crate) async fn git_bytes(folder: &Path, arguments: &[&str]) -> Option<Vec<u8>> {
     let mut command = tokio::process::Command::new("git");
     command.arg("-C").arg(folder).args(arguments);
     // These would name another repository.

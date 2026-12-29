@@ -23,6 +23,7 @@ mod model;
 mod pots;
 mod reading;
 mod resources;
+mod review;
 mod session;
 mod setup;
 mod skills;
@@ -192,6 +193,8 @@ enum Commands {
         #[arg(long, default_value = "fast")]
         mode: String,
     },
+    /// Find decisions and past bugs that apply to a Git branch.
+    Review(review::ReviewArgs),
     /// Record a claim or semantic mutation batch in the active pot.
     Record {
         /// The kind of learning, such as `fix`, `decision` or `preference`.
@@ -432,6 +435,7 @@ async fn run(cli: Cli, name: String) -> Result<Answer, ClientError> {
             return Ok(reading::recent(session, args).await);
         }
         Commands::Setup(arguments) => return setup::run(session, arguments).await,
+        Commands::Review(arguments) => return review::run(session, arguments).await,
         command => command,
     };
     let is_reading = matches!(command, Commands::Search { .. } | Commands::Resolve { .. });
@@ -449,6 +453,7 @@ async fn answer(session: &Session, command: Commands) -> Result<serde_json::Valu
         | Commands::Skills { .. }
         | Commands::Graph { .. }
         | Commands::Timeline { .. }
+        | Commands::Review(_)
         | Commands::Setup(_)
         | Commands::Account(_)
         | Commands::Telemetry { .. } => Err(wrong_answer()),

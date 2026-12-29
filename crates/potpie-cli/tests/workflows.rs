@@ -93,6 +93,149 @@ fn git(folder: &Path, args: &[&str]) {
     assert!(done.unwrap().status.success());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_reads_cited_evidence_for_the_committed_diff() {
+    let user = User::new();
+    let work = user.path("work");
+    let payments = work.join("payments");
+    std::fs::create_dir(&payments).unwrap();
+    std::fs::write(payments.join("web hook.py"), "def receive(): pass\n").unwrap();
+    std::fs::write(payments.join("legacy.py"), "# kept for old retries\n").unwrap();
+    git(&work, &["config", "user.name", "Review Test"]);
+    git(&work, &["config", "user.email", "review@example.com"]);
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "Initial files"]);
+    git(&work, &["branch", "review-base"]);
+    git(&work, &["switch", "-qc", "review-topic"]);
+    git(
+        &work,
+        &["mv", "payments/web hook.py", "payments/delivery.py"],
+    );
+    git(&work, &["rm", "-q", "payments/legacy.py"]);
+    git(
+        &work,
+        &["commit", "-qm", "Rename the handler and remove legacy code"],
+    );
+
+    git(&work, &["switch", "-q", "review-base"]);
+    std::fs::write(work.join("base-only"), "A change on the base branch\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "Move the base branch forward"]);
+    git(&work, &["switch", "-q", "review-topic"]);
+    std::fs::write(work.join("uncommitted"), "Still working on this\n").unwrap();
+
+    assert_eq!(user.ok(&["review", "--base", "HEAD"])["items"], json!([]));
+    let (code, invalid) = user.run(&["review", "--base", "missing-ref"]);
+    assert_eq!((code, &invalid["code"]), (1, &json!("git_ref_unresolved")));
+
+    let daemon = user.daemon().await;
+    let pot = user.ok(&["pot", "create", "shop", "--repo", ".", "--use"]);
+    user.ok(&["pot", "create", "unrelated", "--use"]);
+    let claims = [
+        (
+            "Decision",
+            "guards",
+            "payments/web hook.py",
+            "acme/shop",
+            "Keep the duplicate delivery guard",
+        ),
+        (
+            "BugPattern",
+            "duplicate",
+            "payments/legacy.py",
+            "acme/shop",
+            "A retry once charged twice",
+        ),
+        (
+            "BugPattern",
+            "email",
+            "email/worker.py",
+            "acme/shop",
+            "A retry also duplicated email",
+        ),
+        (
+            "BugPattern",
+            "other",
+            "payments/web hook.py",
+            "acme/other",
+            "An unrelated repository retried delivery",
+        ),
+        (
+            "Decision",
+            "repo-wide",
+            "",
+            "acme/shop",
+            "Use the provider event ID as the idempotency key",
+        ),
+    ];
+    let mutations: Vec<_> = claims
+        .into_iter()
+        .map(|(class, key, path, repo, description)| {
+            let (graph, predicate, truth) = if class == "Decision" {
+                ("decisions", "DECIDED", "user_decision")
+            } else {
+                ("debugging", "REPRODUCES", "agent_claim")
+            };
+            json!({
+                "op": "assert_claim",
+                "subject": { "key": format!("{}:{key}", if class == "Decision" { "decision" } else { "bug_pattern" }), "type": class },
+                "predicate": predicate,
+                "object": { "key": format!("repo:github.com/{repo}"), "type": "Repository" },
+                "subgraph": graph,
+                "truth": truth,
+                "description": description,
+                "evidence": [{ "source_ref": format!("https://github.com/{repo}/pull/1#{key}") }],
+                "extra": { "file_path": path },
+            })
+            .to_string()
+        })
+        .collect();
+    let plan = user.path("home").join("claims.jsonl");
+    std::fs::write(&plan, mutations.join("\n")).unwrap();
+    let seeded = user.ok(&[
+        "graph",
+        "bulk",
+        "apply",
+        "--file",
+        plan.to_str().unwrap(),
+        "--approved-by",
+        "review-test",
+    ]);
+    assert_eq!(seeded["ok"], true, "{seeded}");
+
+    let args = ["review", "--base", "review-base"];
+    let output = user.command(&args).current_dir(&payments).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let brief: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(brief["pot_id"], pot["id"]);
+    assert_eq!(
+        brief["changed_files"],
+        json!([
+            {"status": "R100", "path": "payments/delivery.py", "previous_path": "payments/web hook.py"},
+            {"status": "D", "path": "payments/legacy.py"}
+        ])
+    );
+    let items = brief["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{brief}");
+    for (key, paths) in [
+        ("guards", json!(["payments/web hook.py"])),
+        ("duplicate", json!(["payments/legacy.py"])),
+        ("repo-wide", json!([])),
+    ] {
+        let source = format!("https://github.com/acme/shop/pull/1#{key}");
+        let item = items
+            .iter()
+            .find(|item| item["source_refs"] == json!([source]))
+            .unwrap();
+        assert_eq!(item["matched_paths"], paths, "{item}");
+    }
+    assert_eq!(items.last().unwrap()["matched_paths"], json!([]));
+    let limited = user.ok(&[&args[..], &["--limit", "1"]].concat());
+    assert_eq!(limited["items"].as_array().unwrap().len(), 1);
+    assert_eq!(limited["more_results_available"], true);
+    daemon.shutdown().await;
+}
+
 fn is_empty(folder: &Path) -> bool {
     std::fs::read_dir(folder).unwrap().next().is_none()
 }
